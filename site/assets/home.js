@@ -17,4 +17,12 @@ function syncLinks() {
 }
 DL.onCategory(syncLinks); syncLinks();
 
-document.getElementById("clear-cache").addEventListener("click", DL.clearVisited);
+// Clearing is instant, so say so for a moment.
+const clearBtn = document.getElementById("clear-cache");
+let clearTimer = 0;
+clearBtn.addEventListener("click", () => {
+  DL.clearVisited();
+  clearBtn.textContent = "Cleared";
+  clearTimeout(clearTimer);
+  clearTimer = setTimeout(() => (clearBtn.textContent = "Clear cache"), 1600);
+});

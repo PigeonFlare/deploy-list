@@ -36,19 +36,23 @@ function show(site) {
 
   $("empty").hidden = true;
   frame.hidden = false;
-  if (frame.src !== url) frame.src = url;
+  if (frame.src !== url) {
+    $("now").classList.add("loading");
+    frame.src = url;
+  }
 
   const siteLink = $("site-link");
   siteLink.textContent = site.domain;
   siteLink.href = url;
   siteLink.title = site.title || site.domain;
 
-  $("votes").textContent = `${fmt.format(site.votes)} votes`;
+  $("votes").textContent = `${fmt.format(site.votes)} ${site.votes === 1 ? "vote" : "votes"}`;
 
+  const hasPost = postUrl !== "about:blank";
   const postLink = $("post-link");
-  postLink.href = postUrl;
-  postLink.hidden = false;
-  $("meta-sep").hidden = false;
+  if (hasPost) postLink.href = postUrl; else postLink.removeAttribute("href");
+  postLink.hidden = !hasPost;
+  $("meta-sep").hidden = !hasPost;
 
   DL.markVisited(site.id);
   $("prev").disabled = hist.pos <= 0;
@@ -96,12 +100,23 @@ function prepareNext() {
   } catch {}
 }
 
-function empty(msg) {
+function empty(msg, retry) {
   const frame = $("frame");
   frame.hidden = true;
   frame.removeAttribute("src");
-  $("empty").hidden = false;
-  $("empty").textContent = msg;
+  $("now").classList.remove("loading");
+  const box = $("empty");
+  box.hidden = false;
+  box.textContent = "";
+  const p = document.createElement("p");
+  p.textContent = msg;
+  box.appendChild(p);
+  if (retry) {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "lg pill", textContent: "Try again" });
+    b.addEventListener("click", retry);
+    box.appendChild(b);
+  }
+  document.title = "deploylist live";
   const siteLink = $("site-link");
   siteLink.textContent = "deploylist live";
   siteLink.removeAttribute("href");
@@ -113,6 +128,7 @@ function empty(msg) {
 }
 
 function next() {
+  if (!data) return;
   // Walk forward through history first, then pick a random site, preferring unseen ones.
   if (hist.pos < hist.ids.length - 1) {
     hist.pos++;
@@ -151,27 +167,38 @@ $("prev").addEventListener("click", prev);
 // No keyboard shortcuts of Live's own. After a click on ‹ or ›, hand the keyboard to the
 // site that loads, so Space, arrows and the rest go to it instead of pressing the button again.
 $("frame").addEventListener("load", () => {
+  $("now").classList.remove("loading");
   const f = document.activeElement;
   if (!f || f === document.body || f.id === "next" || f.id === "prev") $("frame").focus();
 });
 
-DL.loadData().then((d) => {
-  data = d;
-  (d.sites || []).filter((s) => s.embeddable).forEach((s) => (byId[s.id] = s));
-  DL.setCounts(inRangePool());
-  // Keep opening All after Games is complete, even if new games arrive later.
-  if (DL.category === DL.DEFAULT_CAT && DL.liveDefaultCategory === "all") DL.setCategory("all");
-  next();
-  // When the category or time range changes, keep the current site if it still fits.
-  const refilter = () => {
-    const active = byId[hist.ids[hist.pos]];
-    if (active && candidates().includes(active)) return prepareNext();
-    hist.ids = hist.ids.slice(0, Math.max(0, hist.pos + 1));
-    next();
-  };
-  DL.onCategory(refilter);
-  DL.onRange(() => {
+let pending = null;
+function start() {
+  if (data || pending) return;
+  empty("Loading sites…");
+  pending = DL.loadData().then((d) => {
+    data = d;
+    (d.sites || []).filter((s) => s.embeddable).forEach((s) => (byId[s.id] = s));
     DL.setCounts(inRangePool());
-    refilter();
+    // Keep opening All after Games is complete, even if new games arrive later.
+    if (DL.category === DL.DEFAULT_CAT && DL.liveDefaultCategory === "all") DL.setCategory("all");
+    next();
+    // When the category or time range changes, keep the current site if it still fits.
+    const refilter = () => {
+      const active = byId[hist.ids[hist.pos]];
+      if (active && candidates().includes(active)) return prepareNext();
+      hist.ids = hist.ids.slice(0, Math.max(0, hist.pos + 1));
+      next();
+    };
+    DL.onCategory(refilter);
+    DL.onRange(() => {
+      DL.setCounts(inRangePool());
+      refilter();
+    });
+  }).catch(() => {
+    pending = null;
+    empty("Couldn't load the site list. Check your connection.", start);
   });
-}).catch(() => empty("Couldn't load the site list."));
+}
+start();
+addEventListener("online", start);

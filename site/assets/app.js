@@ -134,12 +134,41 @@
       <span class="dd-label"></span>${icon("chev")}</button>
       <div class="lg frost dd-menu" role="menu"></div>`;
     const btn = wrap.querySelector(".dd-toggle");
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const open = !wrap.classList.contains("open");
+    const menu = wrap.querySelector(".dd-menu");
+    const items = () => [...menu.querySelectorAll('[role^="menuitem"]')];
+    const setOpen = (open, focus) => {
       closeAll();
       wrap.classList.toggle("open", open);
       btn.setAttribute("aria-expanded", String(open));
+      if (open && focus) {
+        const list = items();
+        const target = list.find((i) => i.getAttribute("aria-current") === "true") || list[0];
+        if (target) requestAnimationFrame(() => target.focus());
+      }
+    };
+    // A click from the keyboard (detail 0) also moves focus into the menu.
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setOpen(!wrap.classList.contains("open"), e.detail === 0);
+    });
+    btn.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setOpen(true, true); }
+    });
+    menu.addEventListener("keydown", (e) => {
+      const list = items();
+      const i = list.indexOf(document.activeElement);
+      let j = null;
+      if (e.key === "ArrowDown") j = (i + 1) % list.length;
+      else if (e.key === "ArrowUp") j = (i - 1 + list.length) % list.length;
+      else if (e.key === "Home") j = 0;
+      else if (e.key === "End") j = list.length - 1;
+      else if (e.key === "Escape") { e.stopPropagation(); closeAll(); btn.focus(); }
+      else if (e.key === "Tab") closeAll();
+      if (j !== null && list[j]) { e.preventDefault(); list[j].focus(); }
+    });
+    // Choosing an item rebuilds the menu, so hand focus back to the toggle.
+    menu.addEventListener("click", (e) => {
+      if (e.detail === 0 && e.target.closest("button")) setTimeout(() => btn.focus());
     });
     (parent || document.body).appendChild(wrap);
     return wrap;
@@ -166,7 +195,7 @@
     const menuEl = catMenu.querySelector(".dd-menu");
     if (menuEl) {
       menuEl.innerHTML = CATS.map((c) => `
-        <button role="menuitemradio" data-cat="${c.key}" aria-current="${c.key === category}">
+        <button role="menuitemradio" data-cat="${c.key}" aria-current="${c.key === category}" aria-checked="${c.key === category}">
           <span>${c.label}${counts ? ` ${progress(counts[c.key])}` : ""}</span>
           ${icon("check")}</button>`).join("");
     }
@@ -178,7 +207,7 @@
     const cur = RANGES.find((r) => r.key === range) || RANGES[0];
     rangeMenu.querySelector(".dd-label").textContent = cur.label;
     rangeMenu.querySelector(".dd-menu").innerHTML = RANGES.map((r) => `
-      <button role="menuitemradio" data-range="${r.key}" aria-current="${r.key === range}">
+      <button role="menuitemradio" data-range="${r.key}" aria-current="${r.key === range}" aria-checked="${r.key === range}">
         <span>${r.label}</span>${icon("check")}</button>`).join("");
   }
 
@@ -186,9 +215,9 @@
     // Page menu on the left, category menu on the right (created in that order so
     // keyboard focus moves left to right).
     const nav = dropdown("left", "nav-menu");
-    const curPage = PAGES.find((p) => p.key === PAGE) || PAGES[0];
+    const curPage = PAGES.find((p) => p.key === PAGE);
     const navLabel = nav.querySelector(".dd-label");
-    if (navLabel) navLabel.textContent = curPage.label;
+    if (navLabel) navLabel.textContent = curPage ? curPage.label : "Menu";
     const navMenu = nav.querySelector(".dd-menu");
     if (navMenu) {
       navMenu.innerHTML = PAGES.map((p) => `
@@ -196,6 +225,7 @@
           <span>${p.label}</span>${icon("check")}</a>`).join("");
     }
 
+    if (!curPage) return;
     // The time menu sits just left of the category menu on every page.
     let right;
     {
@@ -224,17 +254,38 @@
   }
 
   // ---- data ----
+  // Entries missing a link or domain are dropped and numbers are coerced, so one bad
+  // record can't break a page.
+  function clean(d) {
+    d = d && typeof d === "object" ? d : {};
+    const sites = (Array.isArray(d.sites) ? d.sites : [])
+      .filter((s) => s && typeof s === "object" && typeof s.url === "string" && typeof s.domain === "string" && s.domain);
+    sites.forEach((s, i) => {
+      s.votes = Math.max(0, Math.round(Number(s.votes) || 0));
+      s.created = Number(s.created) || 0;
+      s.title = typeof s.title === "string" ? s.title : "";
+      s.id = s.post_url || s.domain || String(i);
+    });
+    return { ...d, sites };
+  }
+  // Two retries cover a flaky connection or a deploy swapping files mid-request.
+  function fetchData(retries) {
+    return fetch(ROOT + "data/sites.json", { cache: "no-cache" }) // revalidate so a refresh shows up right away
+      .then((r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json();
+      })
+      .catch((err) => {
+        if (!retries) throw err;
+        return new Promise((res) => setTimeout(res, (3 - retries) * 1200)).then(() => fetchData(retries - 1));
+      });
+  }
   let dataPromise;
   function loadData() {
     if (!dataPromise) {
-      dataPromise = fetch(ROOT + "data/sites.json", { cache: "no-cache" }) // revalidate so a refresh shows up right away
-        .then((r) => {
-          if (!r.ok) throw new Error(String(r.status));
-          return r.json();
-        })
+      dataPromise = fetchData(2)
         .then((d) => {
-          if (!d || !Array.isArray(d.sites)) d = { ...(d || {}), sites: [] };
-          d.sites.forEach((s, i) => (s.id = s.post_url || s.domain || String(i)));
+          d = clean(d);
           pruneVisited(d);
           return d;
         })
@@ -297,9 +348,11 @@
       counts.all.x += counts[c.key].x;
       counts.all.y += counts[c.key].y;
     });
+    // Only a finished month counts; finishing the shorter week list mustn't wipe the month's progress.
+    const full = range === "month";
     // Remember finishing Games even when the rankings change or a full round starts over.
-    if (counts.games.y && counts.games.x >= counts.games.y) store.set(LIVE_ALL, "1");
-    if (counts.all.y && counts.all.x >= counts.all.y) {
+    if (full && counts.games.y && counts.games.x >= counts.games.y) store.set(LIVE_ALL, "1");
+    if (full && counts.all.y && counts.all.x >= counts.all.y) {
       store.set(GOLD, "1");
       visited = [];
       store.remove(VISITED);
@@ -376,6 +429,7 @@
           const img = new Image();
           img.decoding = "async";
           img.alt = "";
+          img.fetchPriority = "low";
           img.onload = () => img.classList.add("in");
           img.src = src;
           dev.appendChild(img);
@@ -581,6 +635,16 @@
       if (!e.persisted) return;
       document.getAnimations().forEach((a) => { if (a.animationName === "pop-in") a.currentTime = 0; });
     });
+  }
+
+  // GitHub Pages ignores _redirects, so the 404 page forwards retired URLs itself.
+  if (PAGE === "404") {
+    const RETIRED = {
+      "/games": "/leaderboards/?cat=games", "/apps": "/leaderboards/?cat=apps", "/websites": "/leaderboards/?cat=other",
+      "/discover": "/live/", "/about": "/leaderboards/", "/assets/social-preview.png": "/",
+    };
+    const to = RETIRED[location.pathname.replace(/\/+$/, "").toLowerCase()];
+    if (to) location.replace(to);
   }
 
   if (PAGE === "home") { wall(); playIntro(); }

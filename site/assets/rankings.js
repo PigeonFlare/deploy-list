@@ -34,7 +34,7 @@ function render() {
     }
   }
   const rows = DL.ranked(DL.inRange(data), DL.category);
-  const max = rows[0]?.votes || 1;
+  const max = rows.reduce((m, s) => Math.max(m, s.votes), 1);
   const tbody = document.getElementById("rows");
   if (!tbody) return;
 
