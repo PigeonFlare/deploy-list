@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
 import build_seo as seo
@@ -99,6 +100,22 @@ class SEOTests(unittest.TestCase):
             path = self.site / (url.removeprefix(seo.ORIGIN).strip("/") or ".") / "index.html"
             self.assertTrue(path.is_file(), url)
             self.assertIn(f'rel="canonical" href="{url}"', path.read_text())
+
+    def test_cloudflare_email_protection_is_not_a_crawl_target(self):
+        self.save()
+        seo.build(self.site)
+        robots = RobotFileParser()
+        robots.parse((seo.ROOT / "site/robots.txt").read_text().splitlines())
+        self.assertFalse(robots.can_fetch("Googlebot", "/cdn-cgi/l/email-protection"))
+        self.assertEqual(robots.site_maps(), [seo.ORIGIN + "/sitemap.xml"])
+        for path in ("/", "/leaderboards/", "/assets/rankings.js", "/sitemap.xml"):
+            self.assertTrue(robots.can_fetch("Googlebot", path), path)
+        for path in self.site.rglob("*.html"):
+            html = path.read_text()
+            self.assertNotIn("/cdn-cgi/l/email-protection", html)
+            self.assertNotRegex(html, r"""(?i)href\s*=\s*['"]mailto:""")
+        rankings = (self.site / "leaderboards/index.html").read_text()
+        self.assertRegex(rankings, r'id="owner-email">[^< ]+ \[at\] [^< ]+</a>')
 
     def test_missing_marker_stops_build_without_partial_output(self):
         before = (self.site / "index.html").read_bytes()

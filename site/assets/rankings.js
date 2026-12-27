@@ -4,6 +4,14 @@ const fmt = new Intl.NumberFormat("en-US");
 let data, entered = false;
 const ext = DL.icon("ext");
 
+// Cloudflare rewrites static mailto links to a crawlable 404. Keep a readable
+// address without JavaScript and make it clickable before loading the rankings.
+const contact = document.getElementById("owner-email");
+if (contact) {
+  contact.textContent = contact.textContent.replace(" [at] ", "@");
+  contact.href = "mailto:" + contact.textContent;
+}
+
 // "r/SideProject" reads as a muted "r/" and the subreddit name.
 function sourceLabel(src) {
   const m = /^(r\/)(.+)$/.exec(src || "");
