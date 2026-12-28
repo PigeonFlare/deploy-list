@@ -3,3 +3,12 @@ __pycache__/
 .DS_Store
 .claude/
 .worktrees/
+.env
+.env.*
+*.env
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+*.p12
+*.pfx
